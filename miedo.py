@@ -74,18 +74,36 @@ def construir_mensaje(d):
 
 
 # URL de la imagen (velocímetro) que genera alternative.me
-FNG_IMG = "https://alternative.me/crypto/fear-and-greed-index.png"
+# Imagen (velocímetro) del índice. El parámetro evita el caché/redirección que causaba el 400.
+import time as _t
+def _fng_img_url():
+    return f"https://alternative.me/crypto/fear-and-greed-index.png?t={int(_t.time())}"
 
-def send_photo(caption):
-    """Descarga el velocímetro del índice y lo envía con el texto como pie de foto."""
-    img = requests.get(FNG_IMG, headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
-    img.raise_for_status()
-    data = {"chat_id": CHAT_ID, "caption": caption[:1024], "parse_mode": "HTML"}
+def _send_text(caption):
+    data = {"chat_id": CHAT_ID, "text": caption, "parse_mode": "HTML"}
     if THREAD:
         data["message_thread_id"] = THREAD
-    r = requests.post(f"{API}/sendPhoto", timeout=40, data=data,
-                      files={"photo": ("fng.png", img.content)})
-    r.raise_for_status()
+    requests.post(f"{API}/sendMessage", timeout=20, data=data).raise_for_status()
+
+
+def send_photo(caption):
+    """Intenta enviar el velocímetro con el texto como pie. Si la imagen falla, manda solo texto."""
+    try:
+        img = requests.get(_fng_img_url(), headers={"User-Agent": "Mozilla/5.0"},
+                           timeout=30, allow_redirects=True)
+        img.raise_for_status()
+        ct = img.headers.get("Content-Type", "")
+        if "image" not in ct or not img.content:
+            raise ValueError(f"la URL no devolvió una imagen (Content-Type: {ct})")
+        data = {"chat_id": CHAT_ID, "caption": caption[:1024], "parse_mode": "HTML"}
+        if THREAD:
+            data["message_thread_id"] = THREAD
+        r = requests.post(f"{API}/sendPhoto", timeout=40, data=data,
+                          files={"photo": ("fng.png", img.content, "image/png")})
+        r.raise_for_status()
+    except Exception as e:
+        log("  aviso: no pude enviar la imagen, mando solo texto:", e)
+        _send_text(caption)
 
 
 def is_due(now):
