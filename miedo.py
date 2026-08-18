@@ -66,8 +66,8 @@ def construir_mensaje(d):
     a_es, _     = es(ayer["value_classification"])
     s_es, _     = es(semana["value_classification"])
     return (
-        "📊 <b>Índice de Miedo y Codicia</b>\n\n"
-        f"{h_emo} <b>Hoy: {hoy['value']} — {h_es}</b>\n"
+        "📊 Índice de Miedo y Codicia\n\n"
+        f"{h_emo} Hoy: {hoy['value']} — {h_es}\n"
         f"Ayer: {ayer['value']} — {a_es}\n"
         f"Hace 7 días: {semana['value']} — {s_es}"
     )
@@ -80,7 +80,7 @@ def _fng_img_url():
     return f"https://alternative.me/crypto/fear-and-greed-index.png?t={int(_t.time())}"
 
 def _send_text(caption):
-    data = {"chat_id": CHAT_ID, "text": caption, "parse_mode": "HTML"}
+    data = {"chat_id": CHAT_ID, "text": caption}
     if THREAD:
         data["message_thread_id"] = THREAD
     requests.post(f"{API}/sendMessage", timeout=20, data=data).raise_for_status()
@@ -95,7 +95,7 @@ def send_photo(caption):
         ct = img.headers.get("Content-Type", "")
         if "image" not in ct or not img.content:
             raise ValueError(f"la URL no devolvió una imagen (Content-Type: {ct})")
-        data = {"chat_id": CHAT_ID, "caption": caption[:1024], "parse_mode": "HTML"}
+        data = {"chat_id": CHAT_ID, "caption": caption[:1024]}
         if THREAD:
             data["message_thread_id"] = THREAD
         r = requests.post(f"{API}/sendPhoto", timeout=40, data=data,
