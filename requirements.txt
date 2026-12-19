@@ -1,2 +1,3 @@
 requests
 tzdata
+Pillow>=10.1

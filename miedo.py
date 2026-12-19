@@ -18,11 +18,14 @@ Variables de entorno:
 import os
 import time
 from datetime import datetime
+from io import BytesIO
+from math import cos, radians, sin
 try:
     from zoneinfo import ZoneInfo
 except Exception:
     ZoneInfo = None
 import requests
+from PIL import Image, ImageDraw, ImageFont
 
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "").strip()
 CHAT_ID   = os.environ.get("CHAT_ID", "").strip()
@@ -73,37 +76,70 @@ def construir_mensaje(d):
     )
 
 
-# URL de la imagen (velocímetro) que genera alternative.me
-# Imagen (velocímetro) del índice. El parámetro evita el caché/redirección que causaba el 400.
-import time as _t
 def _fng_img_url():
-    return f"https://alternative.me/crypto/fear-and-greed-index.png?t={int(_t.time())}"
+    return f"https://alternative.me/crypto/fear-and-greed-index.png?t={int(time.time())}"
 
-def _send_text(caption):
-    data = {"chat_id": CHAT_ID, "text": caption}
+
+def _render_gauge(today):
+    """Genera una imagen con el mismo dato que se usa en el pie de foto."""
+    score = int(today["value"])
+    if not 0 <= score <= 100:
+        raise ValueError("Índice fuera del rango 0–100")
+    classification, _ = es(today["value_classification"])
+    image = Image.new("RGB", (800, 480), "#ffffff")
+    draw = ImageDraw.Draw(image)
+    ink = "#162333"
+    title = ImageFont.load_default(size=34)
+    label = ImageFont.load_default(size=24)
+    number = ImageFont.load_default(size=50)
+    draw.text((400, 40), "Índice de Miedo y Codicia", fill=ink, font=title, anchor="mt")
+
+    colors = ("#d34443", "#ec8546", "#edbc4d", "#9ebd54", "#49a66a")
+    gauge = (177, 115, 623, 561)
+    for band, color in enumerate(colors):
+        start = 180 + band * 36
+        draw.arc(gauge, start, start + 36, fill=color, width=28)
+
+    angle = radians(180 + score * 1.8)
+    center_x, center_y = 400, 338
+    tip = (center_x + 185 * cos(angle), center_y + 185 * sin(angle))
+    draw.line(((center_x, center_y), tip), fill=ink, width=8)
+    draw.ellipse((391, 329, 409, 347), fill=ink)
+    draw.text((191, 367), "0", fill=ink, font=label, anchor="mt")
+    draw.text((609, 367), "100", fill=ink, font=label, anchor="mt")
+    draw.text((400, 365), str(score), fill=ink, font=number, anchor="mt")
+    draw.text((400, 433), classification, fill=ink, font=label, anchor="mt")
+
+    output = BytesIO()
+    image.save(output, format="PNG")
+    return output.getvalue()
+
+
+def _photo_bytes(today):
+    try:
+        img = requests.get(_fng_img_url(), headers={"User-Agent": "Mozilla/5.0"}, timeout=20)
+        img.raise_for_status()
+        with Image.open(BytesIO(img.content)) as original:
+            if original.format != "PNG":
+                raise ValueError("La imagen original no es PNG")
+            original.verify()
+        return img.content
+    except (requests.RequestException, OSError, ValueError) as error:
+        log(f"  aviso: imagen original no disponible ({type(error).__name__}); genero el gráfico")
+        return _render_gauge(today)
+
+
+def send_photo(caption, today):
+    """Publica foto y pie juntos. El programador vuelve a intentar si falla Telegram."""
+    photo = _photo_bytes(today)
+    data = {"chat_id": CHAT_ID, "caption": caption[:1024]}
     if THREAD:
         data["message_thread_id"] = THREAD
-    requests.post(f"{API}/sendMessage", timeout=20, data=data).raise_for_status()
-
-
-def send_photo(caption):
-    """Intenta enviar el velocímetro con el texto como pie. Si la imagen falla, manda solo texto."""
-    try:
-        img = requests.get(_fng_img_url(), headers={"User-Agent": "Mozilla/5.0"},
-                           timeout=30, allow_redirects=True)
-        img.raise_for_status()
-        ct = img.headers.get("Content-Type", "")
-        if "image" not in ct or not img.content:
-            raise ValueError(f"la URL no devolvió una imagen (Content-Type: {ct})")
-        data = {"chat_id": CHAT_ID, "caption": caption[:1024]}
-        if THREAD:
-            data["message_thread_id"] = THREAD
-        r = requests.post(f"{API}/sendPhoto", timeout=40, data=data,
-                          files={"photo": ("fng.png", img.content, "image/png")})
-        r.raise_for_status()
-    except Exception as e:
-        log("  aviso: no pude enviar la imagen, mando solo texto:", e)
-        _send_text(caption)
+    response = requests.post(f"{API}/sendPhoto", timeout=40, data=data,
+                             files={"photo": ("fng.png", photo, "image/png")})
+    response.raise_for_status()
+    if not response.json().get("ok"):
+        raise RuntimeError("Telegram no confirmó el envío de la foto")
 
 
 def is_due(now):
@@ -127,9 +163,12 @@ def main():
         if is_due(now):
             try:
                 d = fetch_fng()
-                send_photo(construir_mensaje(d))
+                send_photo(construir_mensaje(d), d[0])
                 _last_sent = now
                 log(f"  -> Índice enviado: hoy {d[0]['value']} ({d[0]['value_classification']})")
+            except requests.RequestException as e:
+                status = f" HTTP {e.response.status_code}" if e.response is not None else ""
+                log(f"  X error de red: {type(e).__name__}{status}; reintento en 30 segundos")
             except Exception as e:
                 log("  X error:", e)
         time.sleep(30)
